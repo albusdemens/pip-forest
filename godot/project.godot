@@ -23,4 +23,5 @@ anti_aliasing/quality/msaa_3d=2
 environment/defaults/default_clear_color=Color(0.64, 0.73, 0.66, 1)
 
 [audio]
-driver/enable_input=true
+; The optional Python voice service opens the microphone only while Talk is held.
+driver/enable_input=false

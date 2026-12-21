@@ -63,8 +63,8 @@ prevent recipients from exercising these rights.
   is Apache-2.0. Setup downloads `velstand.onnx` and verifies its SHA-256.
   [Pinned revisions and checksum](docs/sources/provenance.json) identify the inputs.
 - [Rhoban BAM](https://github.com/Rhoban/bam/tree/62bd8ce12154340be97e06f7f41a0ca8f116d967)
-  supplies the motor model. It is installed as a dependency with its own
-  [license](https://github.com/Rhoban/bam/blob/62bd8ce12154340be97e06f7f41a0ca8f116d967/LICENSE).
+  supplies the motor model. It is installed separately under
+  [Apache-2.0](https://github.com/Rhoban/bam/blob/62bd8ce12154340be97e06f7f41a0ca8f116d967/LICENSE).
 
 ## Camera, speech and language
 
