@@ -53,6 +53,14 @@ license, use the assets only for non-commercial purposes and share adaptations
 under the same license. Do not imply endorsement or add restrictions that
 prevent recipients from exercising these rights.
 
+The [demo video](docs/video/pip-forest.mp4) and its
+[animated preview](docs/video/pip-forest.webp) show Pollen Robotics’ Microduck
+in the Pip Forest simulation. Both are licensed under
+[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).
+We selected three excerpts from a screen recording, sped them up 4×, replaced
+the command bar with captions quoting the typed commands, and held the final
+frame for the credits. The preview is a smaller, lower frame rate copy.
+
 ## Simulation and walking
 
 - Pollen Robotics licenses its [remaining repository material](docs/sources/LICENSE)

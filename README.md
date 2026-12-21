@@ -1,33 +1,55 @@
 # Pip Forest
 
-Walk a simulated Microduck through a woodland. Type a command or hold **Talk**,
-watch the robot balance on its feet, and use its head camera to find a rabbit,
-fox or deer.
+**Who spots the rabbit first, you or the robot?** 🐇
+
+Pip Forest is a small Godot demo for game developers experimenting with
+robot companions. Type a command or hold **Talk** to guide a simulated
+Microduck through the forest.
 
 **Unofficial, independent, non-commercial demo.** Microduck was designed by
 [Pollen Robotics](https://github.com/pollen-robotics/microduck_rl).
 This project is unaffiliated with Pollen Robotics and does not control hardware.
 
-![Pip Forest showing the default Microduck, a rabbit beside the path and detections in the head camera](docs/images/demo.png)
+<p>
+  <a href="docs/video/pip-forest.mp4">
+    <picture>
+      <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/demo.png">
+      <img src="docs/video/pip-forest.webp" width="800" alt="Microduck walks toward a fox, turns left, spots a rabbit in its head camera and walks over to it.">
+    </picture>
+  </a>
+</p>
+
+**[15s demo (MP4)](docs/video/pip-forest.mp4)** · 4× highlights · [Still image](docs/images/demo.png)
+
+Watch the camera in the top left. The robot spots the rabbit before it
+appears in the main view. The clip shows three separate commands in Raon
+Mini mode, with waits and retries cut for time.
 
 ## How it works
 
+The robot knows the paths and landmarks. To find an animal, it has to see
+one. A small model on your computer checks the robot’s camera once a second.
+The demo turns what it finds into a short description, like “rabbit on the
+right”. The images stay on your computer.
+
+When you type **“oooh a rabbit. go meet it”**, Raon Mini uses your command,
+the description and a map summary to plan the robot’s next move.
+
 ```mermaid
-flowchart LR
-    A["Type or speak"] --> B["Choose the steps"]
-    B --> C["Check and steer"]
-    C --> D["Simulate the robot"]
-    D --> E["Draw the forest"]
-    E -- "Head camera" --> C
-    F["Map + robot pose"] --> C
+flowchart TB
+    A["Head camera"] --> B["Local vision"]
+    B -- "Description" --> C["Raon Mini"]
+    D["Your command"] --> C
+    E["Map + position"] --> C
+    C -- "Plan" --> F["Local controller"]
+    F --> G["Simulated robot"]
 ```
 
-Godot draws the forest. A Python service runs the robot and checks each command.
-Whisper turns speech into text. Raon Mini can plan several steps from one
-instruction. Offline mode understands a small set of single actions.
-A walking policy moves the joints 50 times
-a second, and MuJoCo simulates balance and contact. The head camera looks for
-animals once a second. [Follow a command through the system](docs/how-it-works.md).
+Python checks the plan and steers toward the rabbit. A walking policy adjusts
+the joints 50 times a second to keep the robot balanced. MuJoCo simulates the
+physics and Godot draws the forest. For voice commands, Whisper turns speech
+into text. Offline mode supports a small set of single actions without Raon.
+[Follow a command through the system](docs/how-it-works.md).
 
 ## Play
 
@@ -115,7 +137,7 @@ Original project source code is licensed under [Apache-2.0](LICENSE).
 We converted the STL parts to OBJ and glTF, preserved scale and joint placement,
 adjusted materials and added the optional Pip appearance with its rounded visor,
 teal panels, light-up eyes and leaf ornament. The original and modified models,
-Pip shell and robot images retain
+Pip shell, robot images, demo video and animated preview are covered by
 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).
 Credit Pollen Robotics, identify changes, keep reuse non-commercial and share
 adapted models under the same license. See the [full license](LICENSES/CC-BY-NC-SA-4.0.txt)
