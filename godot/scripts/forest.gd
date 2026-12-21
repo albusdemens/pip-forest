@@ -45,6 +45,9 @@ var telemetry_label: Label
 var transcript_label: Label
 var connection_label: Label
 var input_field: LineEdit
+var controls_hint: Label
+var restore_button: Button
+var stop_button: Button
 var voice_button: Button
 var minimap: Control
 var voice_recording := false
@@ -329,6 +332,7 @@ func _build_interface() -> void:
 	row.add_theme_constant_override("separation", 10)
 	column.add_child(row)
 	input_field = LineEdit.new()
+	input_field.keep_editing_on_text_submit = true
 	input_field.max_length = 2000
 	input_field.placeholder_text = "Try “walk forward for five seconds”"
 	input_field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -339,12 +343,15 @@ func _build_interface() -> void:
 	input_field.add_theme_stylebox_override("focus", _style(Color("254440"), 9, GOLD))
 	input_field.text_submitted.connect(_submit_text)
 	row.add_child(input_field)
-	row.add_child(_button("Send  ↗", func(): _submit_text(input_field.text), true))
+	var send_button := _button("Send  ↗", func(): _submit_text(input_field.text), true)
+	send_button.name = "SendCommand"
+	row.add_child(send_button)
 	voice_button = _button("Hold to talk", func(): pass)
 	voice_button.button_down.connect(_voice_start)
 	voice_button.button_up.connect(_voice_stop)
 	row.add_child(voice_button)
-	var stop_button := _button("■  Stop   Space", _stop)
+	stop_button = _button("■  Stop   Space", _stop)
+	stop_button.custom_minimum_size.x = stop_button.get_minimum_size().x
 	stop_button.add_theme_stylebox_override("normal", _style(Color("6f3932"), 10, Color("ae6754")))
 	row.add_child(stop_button)
 	row.add_child(_button("Reset   R", func(): _request("/reset", {})))
@@ -356,7 +363,22 @@ func _build_interface() -> void:
 	transcript_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	hints.add_child(transcript_label)
 	hints.add_child(_label("M  ·  Switch shell", 14, GOLD))
-	hints.add_child(_label("Right-drag to orbit    /    Scroll to zoom    /    H to hide controls", 14, MUTED))
+	controls_hint = _label("", 14, MUTED)
+	hints.add_child(controls_hint)
+	input_field.editing_toggled.connect(_update_typing_hint)
+	_update_typing_hint(false)
+	# This recovery button is independent of the layer it brings back.
+	var recovery := CanvasLayer.new()
+	recovery.layer = hud.layer + 1
+	add_child(recovery)
+	restore_button = _button("Show controls   Esc", _show_controls)
+	recovery.add_child(restore_button)
+	restore_button.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	restore_button.offset_left = -236
+	restore_button.offset_right = -24
+	restore_button.offset_top = -72
+	restore_button.offset_bottom = -22
+	restore_button.hide()  # Preserve clean captures started with --hide-hud.
 	robot_camera = preload("res://scripts/robot_camera.gd").new()
 	add_child(robot_camera)
 	var has_head := robot_bodies.has("jaw_soft")
@@ -409,10 +431,28 @@ func _next_animal() -> void:
 	closeup_zoom = 1.0
 	_update_view_labels()
 
+func _update_typing_hint(editing: bool) -> void:
+	controls_hint.text = "Enter to send    /    Esc for shortcuts" if editing else "Enter to type    /    Right-drag to orbit    /    Scroll to zoom    /    F10 to hide"
+	stop_button.text = "■  Stop" if editing else "■  Stop   Space"
+
+
+func _show_controls() -> void:
+	hud.show()
+	restore_button.hide()
+
+
+func _focus_command() -> void:
+	_show_controls()
+	input_field.grab_focus()
+	input_field.edit()
+
+
 func _submit_text(text_value: String) -> void:
 	if text_value.strip_edges().is_empty():
 		return
-	input_field.release_focus()
+	# Keep editing for the next sentence. Otherwise letters trigger game actions.
+	input_field.clear()
+	_focus_command()
 	transcript_label.text = "You: “" + text_value + "”"
 	status_label.text = "Reading your command…"
 	_request("/command", {"text": text_value})
@@ -492,6 +532,29 @@ func _request(path: String, payload: Dictionary, completion: Callable = Callable
 			completion.call(false)
 		request.queue_free()
 
+func _input(event: InputEvent) -> void:
+	if not input_field:
+		return
+	if event is InputEventMouseButton and event.pressed and input_field.has_focus():
+		if event.button_index == MOUSE_BUTTON_LEFT and not input_field.get_global_rect().has_point(event.position):
+			input_field.release_focus()
+	if not event is InputEventKey or not event.pressed or event.echo:
+		return
+	# Handle Escape before the line editor can consume it.
+	if event.keycode == KEY_ESCAPE:
+		input_field.release_focus()
+		_show_controls()
+		get_viewport().set_input_as_handled()
+	elif event.keycode == KEY_F10:
+		if hud.visible:
+			input_field.release_focus()
+			hud.hide()
+			restore_button.show()
+		else:
+			_show_controls()
+		get_viewport().set_input_as_handled()
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 		if focus_index >= 0:
@@ -510,9 +573,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			camera_distance = minf(12.0, camera_distance * 1.1)
 	if event is InputEventKey and event.pressed and not event.echo:
-		if input_field.has_focus():
+		if input_field.has_focus() or event.ctrl_pressed or event.alt_pressed or event.meta_pressed:
 			return
 		match event.keycode:
+			KEY_ENTER, KEY_KP_ENTER: _focus_command()
 			KEY_SPACE: _stop()
 			KEY_R: _request("/reset", {})
 			KEY_C: _toggle_camera()
@@ -520,7 +584,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_M:
 				if not model_button.disabled:
 					_toggle_model()
-			KEY_H: hud.visible = not hud.visible
+			KEY_H:
+				if not hud.visible:
+					_show_controls()
 			KEY_V:
 				if not robot_camera_button.disabled:
 					robot_camera.toggle()

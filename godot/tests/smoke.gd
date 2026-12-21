@@ -14,11 +14,33 @@ func _check(ok: bool, message: String) -> void:
 		push_error(message)
 
 
-func _key(scene: Node, code: Key) -> void:
-	var event := InputEventKey.new()
-	event.keycode = code
-	event.pressed = true
-	scene._unhandled_input(event)
+func _key(code: Key, letter := "") -> void:
+	# Dispatch through Godot's actual GUI and shortcut handling.
+	for down in [true, false]:
+		var event := InputEventKey.new()
+		event.keycode = code
+		event.physical_keycode = code
+		event.pressed = down
+		if letter:
+			event.unicode = letter.unicode_at(0)
+		root.push_input(event, true)
+
+
+func _click(control: Control) -> void:
+	var motion := InputEventMouseMotion.new()
+	motion.position = control.get_global_rect().get_center()
+	root.push_input(motion, true)
+	for down in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.position = motion.position
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.pressed = down
+		root.push_input(event, true)
+
+
+func _type_command() -> void:
+	for letter in "home rfcv":
+		_key(letter.to_upper().unicode_at(0) as Key, letter)
 
 
 func _run() -> void:
@@ -35,7 +57,7 @@ func _run() -> void:
 	_check(not scene.pip_enabled and scene.model_button.text.contains("Pip"), "Wrong default shell")
 	if not scene.classic_parts.is_empty() and not scene.pip.pieces.is_empty():
 		var head = scene.robot_bodies["jaw_soft"]
-		_key(scene, KEY_M)
+		_key(KEY_M)
 		_check(scene.pip_enabled and not scene.classic_parts[0].visible, "M did not hide Microduck")
 		_check(scene.pip.pieces[0].visible and scene.model_button.text.contains("Microduck"), "M did not show Pip")
 		_check(head == scene.robot_camera.head, "Cosmetic switch moved the sensor to a new link")
@@ -44,23 +66,51 @@ func _run() -> void:
 	else:
 		_check(false, "A robot shell is missing")
 	for i in 4:
-		_key(scene, KEY_F)
+		_key(KEY_F)
 		await process_frame
 		_check(scene.focus_index == i, "Animal selection failed")
 		_check(scene.camera.global_transform.is_finite(), "Invalid close-up camera transform")
-	_key(scene, KEY_C)
+	_key(KEY_C)
 	_check(scene.focus_index == -1 and not scene.overview, "C did not restore follow mode")
-	_key(scene, KEY_C)
+	_key(KEY_C)
 	_check(scene.overview, "Overview not selected")
-	_key(scene, KEY_V)
+	_key(KEY_V)
 	_check(not scene.robot_camera.enabled and not scene.robot_camera.panel.visible, "V did not hide camera")
-	_key(scene, KEY_H)
-	_check(not scene.hud.visible, "HUD toggle failed")
-	_key(scene, KEY_H)
-	scene.input_field.grab_focus()
+	_key(KEY_H, "h")
+	_check(scene.hud.visible, "A letter hid the interface")
+	_key(KEY_F10)
+	_check(not scene.hud.visible and scene.restore_button.is_visible_in_tree(), "Missing recovery button")
+	_key(KEY_ESCAPE)
+	_check(scene.hud.visible and not scene.restore_button.visible, "Escape did not restore controls")
+	_key(KEY_F10)
 	await process_frame
-	_key(scene, KEY_M)
-	_check(not scene.pip_enabled, "Typing changed the shell")
+	_click(scene.restore_button)
+	_check(scene.hud.visible and not scene.restore_button.visible, "Click did not restore controls")
+	_key(KEY_F10)
+	_key(KEY_ENTER)
+	_check(scene.hud.visible and scene.input_field.is_editing(), "Enter did not restore the editor")
+	scene.input_field.text = "Go home"
+	for via_keyboard in [true, false]:
+		if via_keyboard:
+			_key(KEY_ENTER)
+		else:
+			_click(scene.find_child("SendCommand", true, false))
+		await process_frame
+		_check(scene.input_field.is_editing() and scene.input_field.text.is_empty(), "Submission lost focus or kept old text")
+		scene.status_label.text = "Typing"
+		_type_command()
+		_check(scene.input_field.text == "home rfcv", "Next command was lost")
+		_check(scene.hud.visible and not scene.pip_enabled, "Typing changed the shell or hid the UI")
+		_check(scene.overview and scene.focus_index == -1 and not scene.robot_camera.enabled, "Typing changed the view")
+		_check(scene.status_label.text == "Typing", "Typing triggered Stop or Reset")
+	_key(KEY_ESCAPE)
+	_check(not scene.input_field.has_focus(), "Escape did not leave the editor")
+	_key(KEY_M)
+	_check(scene.pip_enabled, "Shortcuts did not return after Escape")
+	_key(KEY_ENTER)
+	_key(KEY_F10)
+	_key(KEY_ENTER)
+	_check(scene.input_field.is_editing() and scene.input_field.text == "home rfcv", "Restoring lost a draft")
 	print("VIEWER_CHECKS failures=", failures)
 	scene.queue_free()
 	await process_frame

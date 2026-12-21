@@ -57,10 +57,13 @@ the target. Named destinations are `home`, `clearing`, `trail` and `lookout`.
 | **V** | Toggle the head camera and detection |
 | **Space** / **R** | Stop immediately / reset |
 | **Right-drag** / **Scroll** | Orbit / zoom |
-| **H** | Hide or show the controls |
-| **Enter** / **Send** | Submit the text in the box |
+| **F10** | Hide or show the controls |
+| **Esc** / **Show controls** | Bring the interface back or leave the text box |
+| **Enter** | Start typing, or send the current command while editing |
 
+After **Enter** or **Send**, you can type your next command straight away.
 While typing, Space inserts a space. Use the on-screen **Stop** button to stop.
+Press **Esc** or click outside the box to use keyboard shortcuts again.
 
 | Microduck · default | Pip · press M or launch with `--pip` |
 | --- | --- |

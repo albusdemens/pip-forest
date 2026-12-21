@@ -4,6 +4,19 @@ Godot draws the woodland and handles buttons and keys. A Python service on
 `127.0.0.1:8765` runs speech recognition, command interpretation, vision and
 the physical simulation. Both processes run on the same computer.
 
+## What goes to Raon?
+
+The head camera feeds a local detector. Python turns its boxes into animal
+names, directions and approximate ground positions. Codex has no role in
+gameplay. The camera runs without calling any language model.
+
+In Raon mode the service sends a typed sentence or Whisper transcript through
+Zoicode, along with the command rules, landmark names and latest camera summary.
+This includes labels, detection scores and box coordinates when available.
+Raon Mini returns one proposed action. Local code checks it and handles every
+step of walking and stopping. Raw images and audio stay on the computer.
+In local mode the built-in phrase matcher handles the sentence instead.
+
 ## Follow one instruction
 
 Suppose you say “Move towards a rabbit.”
@@ -149,6 +162,10 @@ See [WebSocket origin checks](https://cheatsheetseries.owasp.org/cheatsheets/Web
 
 ## Troubleshooting
 
+- **Controls hidden** can be reversed with **Esc**, **F10** or the
+  **Show controls** button. **Enter** brings the command box back and starts
+  editing. The box stays ready after sending so letters in the next sentence
+  cannot trigger shortcuts. Press **Esc** to use shortcuts again.
 - **Offline preview** means the service is absent or reconnecting. Launch
   `uv run microduck demo --local` for movement. If port 8765 is occupied by
   your existing simulation, open only the Godot viewer.
