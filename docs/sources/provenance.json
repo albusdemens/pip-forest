@@ -1,0 +1,10 @@
+{
+  "robot_repository": "https://github.com/pollen-robotics/microduck_rl",
+  "robot_revision": "b02fdea4902c2b93b7d34a83a6f05da4ececb7d3",
+  "policy_repository": "https://huggingface.co/pollen-robotics/microduck-policies",
+  "policy_revision": "665ae4eb20bfe13bca1ef4ea6d4bb6b4a096e448",
+  "policy_sha256": "2fc7f8ee6acd7d0d3f66a99927b5d5a56589aeed02ec714de329b252d5ccf492",
+  "model_license": "CC-BY-NC-SA-4.0",
+  "code_mjcf_policy_license": "Apache-2.0",
+  "bam_revision": "62bd8ce12154340be97e06f7f41a0ca8f116d967"
+}

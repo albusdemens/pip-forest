@@ -1,0 +1,53 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "microduck-forest"
+version = "0.1.0"
+description = "Physical Microduck simulation, Godot woodland, and Whisper/Raon voice control"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "mujoco>=3.3,<4",
+  "numpy>=2,<3",
+  "onnxruntime>=1.24,<2",
+  "fastapi>=0.115,<1",
+  "uvicorn[standard]>=0.34,<1",
+  "httpx>=0.28,<1",
+  "python-multipart>=0.0.20",
+  "faster-whisper>=1.1,<2",
+  # faster-whisper 1.2 calls av.open(metadata_errors=...), removed in PyAV 17+.
+  "av>=15,<17",
+  "sounddevice>=0.5,<1",
+  "scipy>=1.15,<2",
+  "trimesh>=4.6,<5",
+  "pillow>=11,<13",
+  "better-actuator-models",
+]
+
+[tool.uv.sources]
+better-actuator-models = { git = "https://github.com/Rhoban/bam.git", rev = "62bd8ce12154340be97e06f7f41a0ca8f116d967" }
+torch = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[project.scripts]
+microduck = "microduck.cli:main"
+
+[dependency-groups]
+camera-training = ["torch==2.9.1+cpu", "onnx>=1.18,<2"]
+dev = ["pytest>=8,<10", "ruff>=0.11", "pytest-asyncio>=0.25"]
+
+[tool.ruff]
+line-length = 100
+extend-exclude = ["vendor", "dist"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/microduck"]

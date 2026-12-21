@@ -1,0 +1,25 @@
+{
+  "model": "Pip woodland camera v1",
+  "license": "Apache-2.0",
+  "initial_weights": "random",
+  "labels": [
+    "rabbit",
+    "fox",
+    "deer"
+  ],
+  "camera_size": [
+    320,
+    240
+  ],
+  "training_frames": 1624,
+  "validation_frames": 206,
+  "seed": 73,
+  "epochs_completed": 24,
+  "selected_epoch": 22,
+  "validation_loss": 3.46816225606695,
+  "parameters": 229819,
+  "generator": "godot/scripts/vision_training.gd",
+  "generator_sha256": "035c44f06731aa934c0b158f6b551b364f84b13c4341f77f9fa59da50fa0e636",
+  "training_dataset_sha256": "f330c4fa28bed7dd7768775934b792a05fb788b94aeda40f036d5a843a621384",
+  "onnx_sha256": "16388e2b9638b6420836d9e148142081f68539727d71e1e93c020cfa642e6fa5"
+}

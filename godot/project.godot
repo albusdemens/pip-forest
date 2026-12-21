@@ -1,0 +1,26 @@
+; Microduck Forest — open with Godot 4.7 or newer.
+config_version=5
+
+[application]
+config/name="Pip Forest · Microduck Fieldwork"
+run/main_scene="res://scenes/forest.tscn"
+config/features=PackedStringArray("4.3", "GL Compatibility")
+config/description="A physical little robot in a living woodland."
+
+[display]
+window/size/viewport_width=1440
+window/size/viewport_height=900
+window/size/window_width_override=1440
+window/size/window_height_override=900
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/default_filters/use_nearest_mipmap_filter=false
+anti_aliasing/quality/msaa_3d=2
+environment/defaults/default_clear_color=Color(0.64, 0.73, 0.66, 1)
+
+[audio]
+driver/enable_input=true

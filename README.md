@@ -1,0 +1,107 @@
+# Pip Forest
+
+Walk a simulated Microduck through a woodland. Type a command or hold **Talk**,
+watch the robot balance on its feet, and use its head camera to find a rabbit,
+fox or deer.
+
+**Unofficial, independent, non-commercial demo.** Microduck was designed by
+[Pollen Robotics](https://github.com/pollen-robotics/microduck_rl).
+This project is unaffiliated with Pollen Robotics and does not control hardware.
+
+![Pip Forest showing the default Microduck, a rabbit beside the path and detections in the head camera](docs/images/demo.png)
+
+## How it works
+
+```mermaid
+flowchart LR
+    A["Type or speak"] --> B["Understand one command"]
+    B --> C["Plan safe movement"]
+    C --> D["Simulate the robot"]
+    D --> E["Draw the forest"]
+    E -- "Head camera" --> C
+```
+
+Godot draws the forest. A Python service runs the robot and checks each command.
+Whisper turns speech into text. The service can use built-in phrases or ask
+Raon Mini to interpret a sentence. A walking policy moves the joints 50 times
+a second, and MuJoCo simulates balance and contact. The head camera looks for
+animals once a second. [Follow a command through the system](docs/how-it-works.md).
+
+## Play
+
+Use Linux, Python 3.12, Git, [uv](https://docs.astral.sh/uv/) and
+[Godot 4](https://godotengine.org/download/linux/) on your PATH as `godot` or
+`godot4`. Tested with Godot 4.7.2 and Intel integrated graphics. From the
+repository root, run
+
+```bash
+uv sync --locked
+uv run microduck setup
+uv run microduck demo --local
+```
+
+Setup needs internet access to fetch the pinned robot and walking policy.
+The first launch imports the meshes. In local mode, typed commands work
+without an API key. Closing the viewer shuts down the service it started.
+
+Try **“Walk forward for five seconds”**, **“Turn left for two seconds”**,
+**“Go to the clearing”**, **“Move towards a rabbit”** or **“Stop”**. An approach
+needs a current camera detection. The robot stops when it gets close or loses
+the target. Named destinations are `home`, `clearing`, `trail` and `lookout`.
+
+| Control | What it does |
+| --- | --- |
+| **M** or **Use Pip** / **Use Microduck** | Switch the shell without resetting the robot |
+| **F** | Visit each animal close up, then return to the robot |
+| **C** | Switch follow and overview, or leave an animal close-up |
+| **V** | Toggle the head camera and detection |
+| **Space** / **R** | Stop immediately / reset |
+| **Right-drag** / **Scroll** | Orbit / zoom |
+| **H** | Hide or show the controls |
+| **Enter** / **Send** | Submit the text in the box |
+
+While typing, Space inserts a space. Use the on-screen **Stop** button to stop.
+
+| Microduck · default | Pip · press M or launch with `--pip` |
+| --- | --- |
+| ![White and orange Microduck](docs/images/microduck.png) | ![Teal and ivory Pip with a visor and leaf ornament](docs/images/pip.png) |
+
+## Optional voice and Raon Mini
+
+- **Voice** runs on the CPU. Run `uv run microduck prepare-voice` once to
+  download Whisper tiny. Hold **Talk** while speaking, then release. Microphone
+  capture uses PortAudio or FFmpeg with PulseAudio. Audio stays on this computer.
+- **Raon Mini** supports freer instructions, including Korean, through a
+  separately installed [Zoicode](https://github.com/albusdemens/zoicode).
+  Run `zoicode --setup` in your terminal, then `uv run microduck demo --raon`.
+  Use a [Raon key](https://raon-mini.krafton.ai/en/docs) only in Zoicode's
+  private setup. Never put a key in this repository or the game text box.
+- Without a mode flag, `demo` uses Zoicode if installed and local phrases
+  otherwise. The mode is shown at the top left. Raon mode gives Zoicode the
+  command or transcript and a short text summary of the camera observations.
+  Zoicode may store sessions and send this text to the provider. The game
+  sends no audio or camera pixels to Raon. Use `--local` to avoid API calls.
+
+## Learn more
+
+- [Architecture, command safety and troubleshooting](docs/how-it-works.md)
+- [Which models run and which ones were trained](docs/models.md)
+- [Robot geometry, training and assembly rendering](docs/robot-and-training.md)
+- [Measured performance and reproducible checks](docs/checks.md)
+- [Attribution and third-party licenses](THIRD_PARTY_NOTICES.md)
+
+## License and credits
+
+Original project source code is licensed under [Apache-2.0](LICENSE).
+**Microduck 3D assets © Pollen Robotics** come from
+[microduck_rl](https://github.com/pollen-robotics/microduck_rl) under the
+[upstream model terms](https://github.com/pollen-robotics/microduck_rl/blob/b02fdea4902c2b93b7d34a83a6f05da4ececb7d3/LICENSE-MODELS.md).
+
+We converted the STL parts to OBJ and glTF, preserved scale and joint placement,
+adjusted materials and added the optional Pip appearance with its rounded visor,
+teal panels, light-up eyes and leaf ornament. The original and modified models,
+Pip shell and robot images retain
+[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).
+Credit Pollen Robotics, identify changes, keep reuse non-commercial and share
+adapted models under the same license. See the [full license](LICENSES/CC-BY-NC-SA-4.0.txt)
+and [third-party notices](THIRD_PARTY_NOTICES.md).
