@@ -6,7 +6,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from microduck.commands import CommandError, Intent
+from microduck.commands import CommandError, Intent, Plan
 from microduck.service import Navigator, Runtime, create_app
 
 WORLD = {"size_m": 100, "trees": [], "landmarks": {"clearing": [1, 0]}}
@@ -284,3 +284,176 @@ def test_last_viewer_disconnect_cancels_the_microphone(tmp_path):
         assert not voice.recording
         assert app.state.voice_epoch is None
         assert client.post("/voice/stop").status_code == 409
+
+
+def test_runtime_advances_timed_steps_then_stop_clears_everything():
+    now = 0.0
+    sim = FakeSimulation()
+    runtime = Runtime(sim, WORLD, clock=lambda: now)
+    steps = (
+        Intent(action="walk", vx=0.15, duration=1),
+        Intent(action="wait", duration=2),
+        Intent(action="turn", yaw=-0.5, duration=3),
+        Intent(action="walk", vx=-0.15, duration=4),
+    )
+    runtime.apply(Plan(steps=steps), 0, "multi")
+    runtime.tick()
+    assert sim.commands[-1][0] > 0
+    state = runtime.state()
+    assert state["plan_step"] == 1 and state["plan_length"] == 4
+    assert state["next_action"] == "Waiting"
+    now = 1.0
+    runtime.tick()
+    assert runtime.state()["intent"]["action"] == "wait"
+    now = 2.9
+    runtime.tick()
+    assert sim.commands[-1] == [0, 0, 0]
+    now = 3.0
+    runtime.tick()
+    runtime.tick()
+    assert runtime.state()["plan_step"] == 3
+    assert sim.commands[-1][-1] < 0
+    runtime.stop()
+    now = 50
+    runtime.tick()
+    assert sim.commands[-1] == [0, 0, 0]
+    assert runtime.state()["plan_length"] == 0 and runtime.active is None
+
+
+@pytest.mark.parametrize("interrupt", ["/reset", "/stop", "/command", "/vision/control"])
+def test_interrupt_prevents_later_steps_from_starting(tmp_path, interrupt):
+    class Queued:
+        async def interpret(self, text, world):
+            if text == "new":
+                return Intent(action="stop")
+            return Plan(
+                steps=(
+                    Intent(action="wait", duration=10),
+                    Intent(action="approach", target="rabbit"),
+                    Intent(action="walk", vx=0.15),
+                )
+            )
+
+    app = make_app(tmp_path, Queued())
+    with TestClient(app, base_url="http://127.0.0.1:8765") as client:
+        response = client.post("/command", json={"text": "first"}).json()
+        assert [s["action"] for s in response["steps"]] == ["wait", "approach", "walk"]
+        assert client.get("/state").json()["plan_length"] == 3
+        payload = {"text": "new"} if interrupt == "/command" else {"enabled": False}
+        assert client.post(interrupt, json=payload).status_code == 200
+        assert app.state.runtime.active is None
+        if interrupt == "/vision/control":
+            client.post("/vision/control", json={"enabled": True})
+        state = client.get("/state").json()
+        assert state["plan_length"] == 0 and state["command_remaining"] == 0
+
+
+def test_later_steps_resolve_from_new_pose_and_camera():
+    world = {**WORLD, "paths": {"ridge": [[-1, 0], [0, 0], [1, 0]]}}
+    sim = FakeSimulation()
+    runtime = Runtime(sim, world)
+    runtime.apply(
+        Plan(
+            steps=(
+                Intent(action="turn", angle_deg=180),
+                Intent(action="follow", target="ridge"),
+                Intent(action="approach", target="rabbit"),
+                Intent(action="walk", vx=0.15),
+            )
+        ),
+        0,
+        "multi",
+    )
+    # A half turn changes the direction to take along the path.
+    runtime.snapshot["quaternion"] = [0, 0, 0, 1]
+    runtime.tick()
+    assert runtime.state()["route"] == [(-1, 0)]
+    runtime.snapshot["position"] = [-1, 0, 0.12]
+    runtime.tick()
+    assert runtime.active is None
+    assert "No fresh camera" in runtime.status
+    assert not runtime.simulation_error
+    assert sim.commands[-1] == [0, 0, 0]
+
+
+@pytest.mark.parametrize("cause", ["obstacle", "deadline", "balance"])
+def test_unsuccessful_steps_cancel_the_remainder(cause):
+    sim = FakeSimulation()
+    world = {**WORLD}
+    if cause == "obstacle":
+        world["trees"] = [{"x": 0.15, "y": 0, "radius": 0.15}]
+    runtime = Runtime(sim, world)
+    runtime.apply(
+        Plan(
+            steps=(
+                Intent(action="walk", vx=0.15, distance_m=1),
+                Intent(action="turn", angle_deg=45),
+            )
+        ),
+        0,
+        "multi",
+    )
+    if cause == "deadline":
+        runtime.active.expires = 0
+    elif cause == "balance":
+        previous = sim.state()
+        sim.state = lambda: {**previous, "upright": False}
+    runtime.tick()
+    runtime.tick()
+    assert runtime.active is None
+    assert sim.commands[-1] == [0, 0, 0]
+    assert runtime.state()["plan_step"] == 0
+
+
+def test_model_decline_explains_instead_of_silent_stop(tmp_path):
+    class Decline:
+        name = "Raon"
+
+        async def interpret(self, text, world):
+            return Intent(action="stop", reason="not_visible" if text == "pet" else None)
+
+    app = make_app(tmp_path, Decline())
+    with TestClient(app, base_url="http://127.0.0.1:8765") as client:
+        response = client.post("/command", json={"text": "pet"}).json()
+        assert not response["ok"] and "camera" in response["status"]
+        assert client.get("/state").json()["status"] == response["status"]
+        assert client.get("/health").json()["ok"]
+        response = client.post("/command", json={"text": "ambiguous"}).json()
+        assert "Raon chose Stop" in response["status"]
+        assert client.post("/command", json={"text": "Stop!"}).json()["status"] == "Stopped"
+        assert app.state.runtime.active is None
+
+
+def test_map_projection_and_direction_work_for_arbitrary_paths():
+    import math
+
+    nav = Navigator({**WORLD, "paths": {"ridge": [[2, -3], [2, 3], [5, 3]]}})
+    position = [2.1, 1.5, 0.1]
+    info = nav.describe(position, 0)
+    assert "animals" not in info
+    assert info["paths"]["ridge"]["distance_m"] == pytest.approx(0.1)
+    assert info["paths"]["ridge"]["forward_turn_deg"] == 90
+    assert nav.follow(position, math.pi / 2, "ridge", None) == ([(2, 3), (5, 3)], 0)
+    assert nav.follow(position, -math.pi / 2, "ridge", None) == ([(2, -3)], 0)
+    assert nav.follow(position, math.pi / 2, "ridge", "reverse") == ([(2, -3)], 0)
+    route, join_count = nav.follow([0, 1.5], 0, "ridge", "forward")
+    assert route[join_count - 1] == (2, 1.5)
+    with pytest.raises(CommandError, match="end of this path"):
+        nav.follow([5, 3], 0, "ridge", "forward")
+
+
+def test_time_limit_before_joining_a_path_cancels_following_actions():
+    world = {**WORLD, "paths": {"ridge": [[2, -3], [2, 3]]}}
+    runtime = Runtime(FakeSimulation(), world)
+    command = Plan(
+        steps=(
+            Intent(action="follow", target="ridge", duration=1),
+            Intent(action="walk", vx=0.15),
+        )
+    )
+    runtime.apply(command, 0, "multi")
+    assert "Joining" in runtime.status
+    runtime.active.expires = 0
+    runtime.tick()
+    assert runtime.active is None
+    assert "before reaching the path" in runtime.status

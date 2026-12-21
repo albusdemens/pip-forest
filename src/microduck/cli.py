@@ -199,7 +199,8 @@ def main() -> None:
         interpreter = RaonInterpreter(ROOT) if use_raon else LocalInterpreter()
         if use_raon:
             print(
-                "Raon mode sends text and camera descriptions through zoicode. Use --local to stay offline.",
+                "Raon mode sends text, simulated pose, map and camera summaries through "
+                "Zoicode. Use --local to stay offline.",
                 flush=True,
             )
         else:

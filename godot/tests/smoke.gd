@@ -54,6 +54,16 @@ func _run() -> void:
 	_check(scene.robot_bodies.size() == 15, "Expected 15 bodies")
 	_check(scene.classic_parts.size() == 70, "Expected 70 Microduck parts")
 	_check(scene.animals.size() == 4, "Missing wildlife")
+	_check(not scene.minimap.paths.is_empty(), "The local map has no path geometry")
+	scene._show_command({
+		"plan_step": 1, "plan_length": 3, "status": "Waiting", "intent": {"action": "wait"},
+		"next_action": "Walking forward", "command_remaining": 2.5, "transcript": "Example"
+	})
+	_check(scene.status_label.text.contains("1/3") and scene.status_label.text.contains("Walking forward"), "Plan progress is missing")
+	scene._show_command({"status": "Stopped", "error": "Camera disabled", "transcript": "Approach"})
+	_check(scene.status_label.text == "Camera disabled" and scene.transcript_label.text.contains("Approach"), "Missing reason or transcript")
+	scene._show_command({"status": "Stopped", "transcript": ""})
+	_check(not scene.transcript_label.text.contains("Approach"), "Stale command after stopping")
 	_check(not scene.pip_enabled and scene.model_button.text.contains("Pip"), "Wrong default shell")
 	if not scene.classic_parts.is_empty() and not scene.pip.pieces.is_empty():
 		var head = scene.robot_bodies["jaw_soft"]

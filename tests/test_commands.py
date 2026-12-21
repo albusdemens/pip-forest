@@ -172,3 +172,88 @@ def test_navigation_gets_time_to_arrive_and_respects_explicit_limits():
     timed = parse_intent('{"action":"approach","target":"rabbit","duration":4}', {}, ["rabbit"])
     assert timed.duration == 4
     assert parse_intent('{"action":"walk","vx":0.15}', {}).duration == 5
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"action": "walk", "vx": 0.15, "distance_m": -1},
+        {"action": "walk", "vx": 0.15, "distance_m": 2, "yaw": 0.5},
+        {"action": "turn", "angle_deg": 90, "yaw": -0.5},
+        {"action": "turn", "angle_deg": 0},
+        {"action": "turn", "angle_deg": 999},
+        {"action": "follow", "target": "absent"},
+        {"action": "follow", "target": "creek", "direction": "anywhere"},
+        {"action": "goto", "target": "clearing", "direction": "reverse"},
+        {"action": "goto", "target": "invented"},
+        {"action": "approach", "target": "fox"},
+        {"action": "wait", "vx": 0.15},
+        {"action": "wait", "duration": 61},
+        {"action": "stop", "reason": "unsupported"},
+        {"action": "turn", "yaw": 0.5, "reason": "unsupported"},
+        {"action": "stop", "reason": "untrusted text"},
+        {"steps": [{"action": "stop"}]},
+    ],
+)
+def test_invalid_later_step_rejects_whole_plan(invalid):
+    response = json.dumps({"steps": [{"action": "walk", "vx": 0.1}, invalid]})
+    with pytest.raises(CommandError):
+        parse_intent(response, {"clearing": [2, 1]}, ["rabbit"], ["creek"])
+
+
+def test_plans_are_bounded_flat_and_stop_is_terminal():
+    walk = {"action": "walk", "vx": 0.1}
+    stop = {"action": "stop"}
+    for payload in (
+        {"steps": []},
+        {"steps": [stop, walk]},
+        {"steps": [walk] * 7},
+        {"steps": [walk], "repeat": 1},
+        {"steps": [walk, {"steps": [walk]}]},
+        {"steps": [walk], "action": "walk", "vx": 0.1},
+    ):
+        with pytest.raises(CommandError):
+            parse_intent(json.dumps(payload), {})
+    valid = parse_intent(json.dumps({"steps": [walk] * 5 + [stop]}), {})
+    assert len(valid.steps) == 6
+    assert parse_intent(json.dumps({"steps": [walk]}), {}) == Intent(action="walk", vx=0.1)
+
+
+async def test_raon_plans_from_free_text_and_public_map_only(tmp_path, monkeypatch):
+    prompts = []
+    output = {
+        "steps": [
+            {"action": "turn", "angle_deg": -35},
+            {"action": "follow", "target": "creek", "duration": 12},
+            {"action": "wait", "duration": 1.5},
+            {"action": "goto", "target": "camp"},
+        ]
+    }
+
+    class Process:
+        returncode = 0
+
+        async def communicate(self, prompt):
+            prompts.append(prompt.decode())
+            return json.dumps({"result": json.dumps(output)}).encode(), b""
+
+    async def create(*args, **kwargs):
+        return Process()
+
+    monkeypatch.setattr("microduck.commands.shutil.which", lambda _: "/bin/zoicode")
+    monkeypatch.setattr("microduck.commands.asyncio.create_subprocess_exec", create)
+    ctx = {
+        "landmarks": {"camp": [1, 2]},
+        "navigation": {"paths": {"creek": {"forward_turn_deg": -35}}},
+        "animals": [{"id": "hidden-wildlife"}],
+        "vision": {"fresh": False, "target_labels": ["invisible"]},
+    }
+    sentence = "Bear right onto that winding track, take a break, then head back."
+    result = await RaonInterpreter(tmp_path).interpret(sentence, ctx)
+    assert len(prompts) == 1 and sentence in prompts[0]
+    assert "forward_turn_deg" in prompts[0] and "creek" in prompts[0]
+    assert "hidden-wildlife" not in prompts[0] and "invisible" not in prompts[0]
+    assert [s.action for s in result.steps] == ["turn", "follow", "wait", "goto"]
+    assert result.steps[0].yaw < 0
+    assert result.steps[1].duration == 12
+    assert result.steps[3].duration == 60

@@ -14,16 +14,18 @@ This project is unaffiliated with Pollen Robotics and does not control hardware.
 
 ```mermaid
 flowchart LR
-    A["Type or speak"] --> B["Understand one command"]
-    B --> C["Plan safe movement"]
+    A["Type or speak"] --> B["Choose the steps"]
+    B --> C["Check and steer"]
     C --> D["Simulate the robot"]
     D --> E["Draw the forest"]
     E -- "Head camera" --> C
+    F["Map + robot pose"] --> C
 ```
 
 Godot draws the forest. A Python service runs the robot and checks each command.
-Whisper turns speech into text. The service can use built-in phrases or ask
-Raon Mini to interpret a sentence. A walking policy moves the joints 50 times
+Whisper turns speech into text. Raon Mini can plan several steps from one
+instruction. Offline mode understands a small set of single actions.
+A walking policy moves the joints 50 times
 a second, and MuJoCo simulates balance and contact. The head camera looks for
 animals once a second. [Follow a command through the system](docs/how-it-works.md).
 
@@ -48,6 +50,15 @@ Try **“Walk forward for five seconds”**, **“Turn left for two seconds”**
 **“Go to the clearing”**, **“Move towards a rabbit”** or **“Stop”**. An approach
 needs a current camera detection. The robot stops when it gets close or loses
 the target. Named destinations are `home`, `clearing`, `trail` and `lookout`.
+
+With **Raon Mini** enabled, put several actions in your own words.
+Try **“Turn slightly left and follow the path”** or **“Visit the clearing,
+wait two seconds, then come home.”** The command bar shows the current step
+and what comes next. The gold line on the minimap shows the planned route.
+**Stop**, **Reset** or a new instruction cancels the rest of the plan.
+
+The robot uses the same path and landmarks as the minimap. It steers from
+its current position and heading. It finds animals through its own camera.
 
 | Control | What it does |
 | --- | --- |
@@ -81,7 +92,8 @@ Press **Esc** or click outside the box to use keyboard shortcuts again.
   private setup. Never put a key in this repository or the game text box.
 - Without a mode flag, `demo` uses Zoicode if installed and local phrases
   otherwise. The mode is shown at the top left. Raon mode gives Zoicode the
-  command or transcript and a short text summary of the camera observations.
+  command or transcript, the simulated robot's position and heading, and
+  short summaries of the map and camera observations.
   Zoicode may store sessions and send this text to the provider. The game
   sends no audio or camera pixels to Raon. Use `--local` to avoid API calls.
 

@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-import heapq
 import json
 import logging
 import math
 import threading
 import time
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar
 
@@ -19,8 +17,19 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.datastructures import Headers
 from starlette.responses import PlainTextResponse
 
-from .commands import CommandError, Intent, RaonInterpreter, yaw_from_quaternion
-from .vision import CameraControl, CameraFrame, VisionError, VisionPipeline, visual_target
+from .commands import (
+    STOP_REASONS,
+    CommandError,
+    Intent,
+    Plan,
+    RaonInterpreter,
+    is_direct_stop,
+    steps_for,
+    yaw_from_quaternion,
+)
+from .motion import ActiveCommand, describe_step
+from .navigation import Navigator
+from .vision import CameraControl, CameraFrame, VisionError, VisionPipeline
 from .voice import VoiceError, VoiceInput, read_wav
 
 LOG = logging.getLogger(__name__)
@@ -61,92 +70,17 @@ class TextCommand(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
 
 
-class Navigator:
-    """Conservative grid planner using the same trunks as MuJoCo and Godot."""
-
-    def __init__(self, world: dict, resolution: float = 0.5):
-        self.world = world
-        self.resolution = resolution
-        self.limit = int((world.get("size_m", 100) / 2 - 0.5) / resolution)
-        self.blocked = set()
-        self.tree_cells = {}
-        for tree in world.get("trees", []):
-            x, y = tree["x"], tree["y"]
-            # Map each trunk's contact area into every 1 m cell it touches.
-            # This keeps the 50 Hz swept checks exact without scanning the entire forest.
-            margin = tree["radius"] + 0.18
-            for i in range(math.floor(x - margin), math.floor(x + margin) + 1):
-                for j in range(math.floor(y - margin), math.floor(y + margin) + 1):
-                    self.tree_cells.setdefault((i, j), []).append((x, y, margin))
-            radius = tree["radius"] + 0.25 + resolution * 0.71
-            for ix in range(
-                math.floor((x - radius) / resolution), math.ceil((x + radius) / resolution) + 1
-            ):
-                for iy in range(
-                    math.floor((y - radius) / resolution), math.ceil((y + radius) / resolution) + 1
-                ):
-                    if math.hypot(ix * resolution - x, iy * resolution - y) < radius:
-                        self.blocked.add((ix, iy))
-
-    def near_trunk(self, x, y):
-        nearby = self.tree_cells.get((math.floor(x), math.floor(y)), ())
-        return any(math.hypot(x - tx, y - ty) < radius for tx, ty, radius in nearby)
-
-    def free(self, p):
-        return max(abs(p[0]), abs(p[1])) <= self.limit and p not in self.blocked
-
-    def path(self, start, end):
-        r = self.resolution
-        source = (round(start[0] / r), round(start[1] / r))
-        goal = (round(end[0] / r), round(end[1] / r))
-        if not self.free(source) or not self.free(goal):
-            raise CommandError("Destination or current position is too close to an obstacle")
-        frontier = [(0.0, source)]
-        costs, previous = {source: 0.0}, {}
-        while frontier:
-            _, current = heapq.heappop(frontier)
-            if current == goal:
-                route = [goal]
-                while route[-1] != source:
-                    route.append(previous[route[-1]])
-                points = [(p[0] * r, p[1] * r) for p in reversed(route[:-1])]
-                points.append(tuple(end))
-                return points
-            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)):
-                nxt = (current[0] + dx, current[1] + dy)
-                if not self.free(nxt):
-                    continue
-                if (
-                    dx
-                    and dy
-                    and (
-                        not self.free((current[0] + dx, current[1]))
-                        or not self.free((current[0], current[1] + dy))
-                    )
-                ):
-                    continue
-                cost = costs[current] + math.hypot(dx, dy)
-                if cost < costs.get(nxt, math.inf):
-                    costs[nxt] = cost
-                    previous[nxt] = current
-                    h = math.hypot(goal[0] - nxt[0], goal[1] - nxt[1])
-                    heapq.heappush(frontier, (cost + h, nxt))
-        raise CommandError("No clear route to that destination")
-
-
-@dataclass
-class ActiveCommand:
-    intent: Intent
-    expires: float
-    route: list
-    target_position: list | None = None
-    target_frame: int = -1
-
-
 class Runtime:
     def __init__(
-        self, simulation, world: dict, vision: VisionPipeline | None = None, *, interpreter="Local"
+        self,
+        simulation,
+        world: dict,
+        vision: VisionPipeline | None = None,
+        *,
+        interpreter="Local",
+        clock=time.monotonic,
     ):
+        self.clock = clock
         self.simulation = simulation
         self.interpreter = interpreter
         self.world = world
@@ -172,45 +106,58 @@ class Runtime:
             self.epoch += 1
             self.active = None
             self.status = status
+            self.last_intent = None
+            self.transcript = ""
             self.error = ""
             return self.epoch
 
-    def apply(self, intent: Intent, epoch: int, transcript: str):
+    def _activate(self, steps, index):
+        step = steps[index]
+        if step.action == "stop":
+            self.active = None
+            self.status = STOP_REASONS.get(step.reason, "Stopped")
+        else:
+            self.active = ActiveCommand.start(
+                steps, index, self.clock(), self.snapshot, self.navigator, self.vision
+            )
+            self.status = self.active.status
+        self.last_intent = step.model_dump(exclude_none=True)
+
+    def apply(self, command: Intent | Plan, epoch: int, transcript: str):
         with self.lock:
             if self.simulation_error:
-                raise CommandError("Simulation is unavailable; restart the service")
+                raise CommandError("Simulation is unavailable. Restart the service.")
             if epoch != self.epoch:
                 raise CommandError("Command was cancelled by a newer instruction")
-            route = []
-            target_position = None
-            target_frame = -1
-            if intent.action == "goto":
-                route = self.navigator.path(
-                    self.snapshot["position"], self.world["landmarks"][intent.target]
-                )
-            if intent.action == "approach":
-                scene = self.vision.state() if self.vision else {}
-                target = visual_target(scene, intent.target, self.snapshot["position"])
-                if target is None:
-                    raise CommandError(
-                        f"No fresh camera view of a {intent.target}; enable the camera and look toward it"
-                    )
-                target_position = target["position"]
-                target_frame = scene["frame_id"]
+            if self.reset_requested:
+                raise CommandError("Reset in progress. Try again in a moment.")
+            steps = steps_for(command)
+            self._activate(steps, 0)
+            if (
+                self.interpreter == "Raon"
+                and steps[0].action == "stop"
+                and not steps[0].reason
+                and not is_direct_stop(transcript)
+            ):
+                self.status = "Raon chose Stop · no movement planned. Try a direction or place."
             self.transcript = transcript
-            self.last_intent = intent.model_dump()
-            if intent.action == "stop":
-                self.active = None
-                self.status = "Stopped"
-            else:
-                self.active = ActiveCommand(
-                    intent, time.monotonic() + intent.duration, route, target_position, target_frame
-                )
-                self.status = f"{intent.action.capitalize()} {intent.target or ''}".strip()
             self.error = ""
+
+    def context(self):
+        with self.lock:
+            return {
+                "landmarks": self.world.get("landmarks", {}),
+                "navigation": self.navigator.describe(
+                    self.snapshot["position"], yaw_from_quaternion(self.snapshot["quaternion"])
+                ),
+                "vision": self.vision.state() if self.vision else {},
+            }
 
     def state(self):
         with self.lock:
+            active = self.active
+            current = active.index + 1 if active else 0
+            count = len(active.steps) if active else 0
             return {
                 **self.snapshot,
                 "state_timestamp": time.time(),
@@ -219,9 +166,11 @@ class Runtime:
                 "error": self.simulation_error or self.error,
                 "simulation_running": bool(self.thread and self.thread.is_alive()),
                 "intent": self.last_intent,
-                "command_remaining": max(0, self.active.expires - time.monotonic())
-                if self.active
-                else 0.0,
+                "command_remaining": max(0, active.expires - self.clock()) if active else 0.0,
+                "plan_step": current,
+                "plan_length": count,
+                "next_action": describe_step(active.steps[current]) if current < count else "",
+                "route": active.route[:16] if active else [],
                 "control_hz": 50,
                 "interpreter": self.interpreter,
                 "steps": self.steps,
@@ -235,54 +184,20 @@ class Runtime:
         active = self.active
         if active is None:
             return [0.0, 0.0, 0.0]
-        if time.monotonic() >= active.expires:
+        try:
+            cmd = active.drive(self.snapshot, self.vision, self.clock())
+            self.status = active.status
+            if cmd is None:
+                self.active = None
+                if active.index + 1 < len(active.steps):
+                    self._activate(active.steps, active.index + 1)
+                return [0.0, 0.0, 0.0]
+        except CommandError as exc:
             self.active = None
-            self.status = "Command complete — standing"
+            self.status = f"Stopped · {exc}"
             return [0.0, 0.0, 0.0]
-        intent = active.intent
         position = self.snapshot["position"]
         heading = yaw_from_quaternion(self.snapshot["quaternion"])
-        if intent.action == "approach":
-            scene = self.vision.state() if self.vision else {}
-            target = visual_target(scene, intent.target, position, active.target_position)
-            if target is None:
-                self.active = None
-                self.status = f"{intent.target.capitalize()} is no longer visible — stopped"
-                return [0.0, 0.0, 0.0]
-            if scene["frame_id"] != active.target_frame:
-                active.target_position = [
-                    0.6 * new + 0.4 * old
-                    for new, old in zip(target["position"], active.target_position, strict=True)
-                ]
-                active.target_frame = scene["frame_id"]
-            destination = active.target_position
-            distance = math.dist(position[:2], destination)
-            if distance <= 0.65:
-                self.active = None
-                self.status = f"Near the {intent.target} — stopped at camera-estimated stand-off"
-                return [0.0, 0.0, 0.0]
-            angle = math.atan2(destination[1] - position[1], destination[0] - position[0]) - heading
-            angle = math.atan2(math.sin(angle), math.cos(angle))
-            if abs(angle) > 0.2:
-                # The measured gait has a yaw-command deadband. Use the separately
-                # calibrated stationary turn input while aligning to the visual ray.
-                cmd = [0.0, 0.0, math.copysign(0.5, angle)]
-            else:
-                cmd = [0.15, 0.0, 0.0]
-            self.status = f"Approaching {intent.target} · estimated {distance:.1f} m"
-        elif intent.action == "goto":
-            while active.route and math.dist(position[:2], active.route[0]) < 0.23:
-                active.route.pop(0)
-            if not active.route:
-                self.active = None
-                self.status = f"Arrived at {intent.target}"
-                return [0.0, 0.0, 0.0]
-            destination = active.route[0]
-            angle = math.atan2(destination[1] - position[1], destination[0] - position[0]) - heading
-            angle = math.atan2(math.sin(angle), math.cos(angle))
-            cmd = [0.15 * max(0.0, math.cos(angle)), 0.0, max(-0.75, min(0.75, angle * 1.5))]
-        else:
-            cmd = [intent.vx, intent.vy, intent.yaw]
         # Check the swept near-future path, including the current position.
         vx = math.cos(heading) * cmd[0] - math.sin(heading) * cmd[1]
         vy = math.sin(heading) * cmd[0] + math.cos(heading) * cmd[1]
@@ -430,13 +345,20 @@ def create_app(
             )
         # Every command receives the latest model-produced scene description.
         # The world animal manifest is never used to resolve visual targets.
-        context = {"landmarks": world.get("landmarks", {}), "vision": runtime.vision.state()}
+        context = runtime.context()
         task = asyncio.create_task(interpreter.interpret(text, context))
         app.state.pending = task
         try:
-            intent = await task
-            runtime.apply(intent, epoch, text)
-            return {"ok": True, "transcript": text, "intent": intent.model_dump()}
+            command = await task
+            runtime.apply(command, epoch, text)
+            steps = [s.model_dump(exclude_none=True) for s in steps_for(command)]
+            return {
+                "ok": "reason" not in steps[0],
+                "transcript": text,
+                "intent": steps[0],
+                "steps": steps,
+                "status": runtime.status,
+            }
         except asyncio.CancelledError as exc:
             raise HTTPException(status_code=409, detail="Command cancelled") from exc
         except CommandError as exc:
@@ -484,9 +406,10 @@ def create_app(
             with runtime.lock:
                 # Off→on cannot revive an old text/voice approach decision.
                 runtime.epoch += 1
-                if runtime.active and runtime.active.intent.action == "approach":
+                active = runtime.active
+                if active and any(s.action == "approach" for s in active.steps[active.index :]):
                     runtime.active = None
-                    runtime.status = "Camera disabled — visual approach stopped"
+                    runtime.status = "Camera disabled — visual approach plan stopped"
                 elif had_pending or app.state.voice_epoch is not None:
                     runtime.status = "Camera disabled — pending command cancelled"
             await cancel_capture()

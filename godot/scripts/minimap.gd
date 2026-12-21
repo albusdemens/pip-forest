@@ -6,6 +6,8 @@ const GOLD := Color("ffbe62")
 const INK := Color("102c2a")
 var trees: Array = []
 var landmarks: Dictionary = {}
+var paths: Dictionary = {}
+var route: Array = []
 var robot_position := Vector2.ZERO
 var robot_heading := 0.0
 var origin := Vector2.ZERO
@@ -33,15 +35,16 @@ func _draw_terrain() -> void:
 	box.set_border_width_all(1)
 	box.set_corner_radius_all(14)
 	terrain.draw_style_box(box, Rect2(Vector2.ZERO, size))
-	var path := PackedVector2Array()
-	for i in 53:
-		var x := origin.x - SPAN * 0.5 + i * 0.5
-		var point := _project(Vector2(x, -3.0 * sin(x * 0.10)))
-		if area.grow(0.01).has_point(point):
-			path.append(point)
-	if path.size() > 1:
-		terrain.draw_polyline(path, Color("f4cf913c"), 9.0, true)
-		terrain.draw_polyline(path, Color("f4cf9188"), 1.5, true)
+	for points in paths.values():
+		var path := PackedVector2Array()
+		for p in points:
+			var point := _project(Vector2(p[0], -p[1]))
+			if area.grow(0.01).has_point(point):
+				path.append(point)
+			else:
+				_draw_section(path)
+				path.clear()
+		_draw_section(path)
 	for tree in trees:
 		var point := _project(Vector2(tree.x, -tree.y))
 		if area.has_point(point):
@@ -70,11 +73,27 @@ func _draw_terrain() -> void:
 	terrain.draw_string(font, Vector2(55, 176), "5 m", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("e7edda"))
 
 
+func _draw_section(path: PackedVector2Array) -> void:
+	if path.size() > 1:
+		terrain.draw_polyline(path, Color("f4cf913c"), 9.0, true)
+		terrain.draw_polyline(path, Color("f4cf9188"), 1.5, true)
+
+
 func _draw() -> void:
 	if robot_position.distance_to(origin) > 9.0:
 		origin = robot_position.snapped(Vector2(4, 4))
 		terrain.queue_redraw()
 	var point := _project(robot_position)
+	var preview := PackedVector2Array([point])
+	var area := Rect2(Vector2(8, 8), size - Vector2(16, 16))
+	for p in route:
+		var next := _project(Vector2(p[0], -p[1]))
+		if not area.has_point(next):
+			break
+		preview.append(next)
+	if preview.size() > 1:
+		draw_polyline(preview, INK, 4.5, true)
+		draw_polyline(preview, GOLD, 2.0, true)
 	var arrow := PackedVector2Array()
 	for vertex in [Vector2(12, 0), Vector2(-6, -6), Vector2(-4, 0), Vector2(-6, 6)]:
 		arrow.append(point + vertex.rotated(-robot_heading))

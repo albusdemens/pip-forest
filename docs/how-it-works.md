@@ -11,11 +11,36 @@ names, directions and approximate ground positions. Codex has no role in
 gameplay. The camera runs without calling any language model.
 
 In Raon mode the service sends a typed sentence or Whisper transcript through
-Zoicode, along with the command rules, landmark names and latest camera summary.
-This includes labels, detection scores and box coordinates when available.
-Raon Mini returns one proposed action. Local code checks it and handles every
-step of walking and stopping. Raw images and audio stay on the computer.
-In local mode the built-in phrase matcher handles the sentence instead.
+Zoicode, together with the movement rules and a snapshot of the simulation.
+That snapshot includes the robot's position and heading, the distance and
+turn to each landmark, nearby path directions and the latest camera summary.
+Camera observations include visible labels, scores and box coordinates.
+Raw images and audio stay on the computer.
+
+Raon Mini chooses up to six steps in one reply. The game sends the original
+wording to the model, except for immediate stop words. There is no table of
+sentences or prewritten trips in Raon mode. Local mode is a separate offline
+option with a small phrase matcher for single actions.
+
+## How does the robot follow a path?
+
+The forest map contains the path's centerline. Both the minimap and the robot
+use it. The robot gets its position from the simulator, so this is map-assisted
+navigation. It does not have to identify the trail from pixels. The map given
+to Raon omits animal locations.
+
+For a request like “Turn left and follow the path”, Raon can choose a relative
+turn and a path. Python measures the turn as the feet and body rotate. When
+that step ends, the navigator finds the nearest point on the path from the
+new pose. It can join from either side and follow either direction. If the
+request leaves the direction open, the robot chooses the one closest to its
+current heading. The controller keeps adjusting its steps to stay on the curve.
+
+“Go to the trail” visits the point labeled **Trail**. “Follow the path” keeps
+walking along the curve for up to a minute. The gold line previews the next
+part of the route. The command bar shows the step number and next action.
+Joining the path counts toward the time limit. If time runs out before the
+robot gets there, it stops and cancels the remaining steps.
 
 ## Follow one instruction
 
@@ -26,10 +51,9 @@ Suppose you say “Move towards a rabbit.”
 2. **Look.** Godot renders a small image from the robot's head. A local detector
    finds animals in the pixels. The service estimates where their feet touch
    the floor using the camera pose and the bottom of each box.
-3. **Choose an action.** The local interpreter matches one supported phrase.
-   In Raon mode, Zoicode asks Raon Mini for a single JSON command. The service
-   checks the action, target, speed and duration. A rabbit must be visible
-   before an approach can start.
+3. **Choose an action.** The service checks every action, target, speed
+   and duration before it starts. A rabbit must be visible when the model
+   plans the approach and when that step starts.
 4. **Walk.** Each control tick steers toward the estimated position. The
    walking policy chooses 14 joint targets. MuJoCo calculates how the motors,
    feet, gravity and ground interact. The robot aims to stop about 0.65 m
@@ -53,9 +77,10 @@ flowchart TB
         Whisper["Whisper tiny<br/>speech → text"]
         Vision["Pip woodland detector<br/>~1 frame/s"]
         Scene["Scene description<br/>rabbit · fox · deer"]
-        Raon["Local phrases or Raon Mini<br/>text → one intent"]
-        Validate["Intent validator<br/>type and range checks"]
-        Runtime["Command runtime<br/>timers · routes · approach<br/>obstacle look-ahead"]
+        Map["Forest map + robot pose"]
+        Raon["Local phrase or Raon Mini<br/>text → movement plan"]
+        Validate["Check every step<br/>targets, types and limits"]
+        Runtime["Run one step at a time<br/>measure motion and steer"]
         Adapter["Command adapter<br/>5 fitted settings"]
         Policy["Walking policy<br/>velstand.onnx · 50 Hz"]
         Physics["MuJoCo + BAM motors<br/>shared tree trunks"]
@@ -66,6 +91,8 @@ flowchart TB
     Mic --> Whisper --> Raon
     Cam -- "/vision/frame (PGM)" --> Vision --> Scene
     Scene -- "fresh labels and description" --> Raon
+    Map -- "directions and distances" --> Raon
+    Map -- "paths and obstacles" --> Runtime
     Raon --> Validate --> Runtime
     Scene -- "estimated target position" --> Runtime
     Runtime -- "vx, vy, yaw" --> Adapter --> Policy
@@ -106,23 +133,29 @@ These papers describe related ideas. The demo uses its own controller.
 
 ## Command limits
 
-Use one action at a time. Local mode accepts forward or backward walks,
+Local mode accepts one action at a time. Use forward or backward walks,
 left or right turns, named destinations, approaches and stops. Timed phrases
 take seconds written as a number or as one through ten. Add “slowly” after
 the walking direction for a slower walk. Try “go home” or “approach the fox”.
 
-Raon can also interpret curved walks and languages such as Korean. Try
-“앞으로 3초 동안 걸어가”. The game asks for a single action. A validator
-rejects malformed replies, unknown targets, extra fields and out-of-range
-values. A language model can still misunderstand a valid sentence. Use
-**Stop** whenever the result differs from what you intended.
+Raon accepts free wording and languages such as Korean. Try “앞으로 3초 동안 걸어가”.
+It can combine walks, turns, visits to landmarks, approaches to visible
+animals, path following, waits and stops. A request can include distances,
+angles or durations. The robot estimates distance from its displacement and
+angle from its body and feet. Foot slip, balance and stopping can change the
+result. It cannot jump, sidestep or perform arbitrary actions.
 
-Timed walks and turns default to five seconds. Destination and animal commands
-allow up to 60 seconds. Speeds are approximate. The limits are 0.30 m/s
-forward, 0.25 m/s backward and 1 rad/s for a turn. Precise distances, angles,
-side steps, jumps and sequences are outside the supported controls. Try a
-destination again if the timer expires. Animals and decorations are visual
-scenery. Only the ground and tree trunks have physical contact geometry.
+Each step has a 60-second limit. Walks can request up to 15 m, turns up to
+one revolution. Some destinations and distances take longer than one step
+allows. Speed requests are limited to 0.30 m/s forward, 0.25 m/s backward
+and 1 rad/s for a turn. At low speeds the walking policy may need brief
+bursts of movement. Animals and decorations are visual scenery.
+
+The service rejects a malformed plan in full. It cancels the remaining steps
+on a missed goal, lost visual target, obstacle, fall, reset, new instruction
+or last viewer disconnect. Turning the camera off cancels any plan that still
+needs vision. Raon can misunderstand an instruction. Check the status line
+and use **Stop** if the plan differs from what you meant.
 
 ## Local interface
 
@@ -148,6 +181,12 @@ a service, run `godot --path godot -- --preview` after importing.
 | POST | `/command`, `/stop`, `/reset`, `/voice/start`, `/voice/stop`, `/voice` |
 | POST | `/vision/control`, `/vision/frame` |
 | WebSocket | `/ws` for poses, command status and detections |
+
+The command response includes the first action in `intent` and the full plan
+in `steps`. During motion, `/state` and `/ws` report the current `intent`,
+`plan_step`, `plan_length`, `next_action` and a short `route` preview.
+`command_remaining` is the time limit left on the current step.
+`steps` in a state update counts physics ticks.
 
 Keep the service on loopback. It has no user authentication. Native local
 programs can submit commands, start the microphone and use a configured model.

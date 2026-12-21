@@ -23,6 +23,7 @@ import httpx
 import websockets
 
 from microduck.commands import CommandError, RaonInterpreter, yaw_from_quaternion
+from microduck.navigation import Navigator
 from microduck.world import load_world
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,6 +36,10 @@ def case(text, action, *, group="motion", context="off", **expect):
         "context": context,
         "expect": {"action": action, **expect},
     }
+
+
+def plan_case(text, *steps):
+    return {"text": text, "group": "plans", "context": "off", "expect": {"steps": steps}}
 
 
 CASES = [
@@ -56,6 +61,25 @@ CASES = [
     case("Rotate clockwise for 2 seconds.", "turn", yaw_sign=-1, duration=2),
     case("Turn left at 0.5 radians per second for 4 seconds.", "turn", yaw=0.5, duration=4),
     case("Turn right at 0.5 radians per second for 4 seconds.", "turn", yaw=-0.5, duration=4),
+    case("Walk one meter.", "walk", vx_sign=1, distance_m=1),
+    case("Turn 90 degrees left.", "turn", angle_deg=90),
+    case("Stay on the path for ten seconds.", "follow", target="woodland", duration=10),
+    plan_case(
+        "Walk forward for two seconds then turn left for three seconds.",
+        {"action": "walk", "vx_sign": 1, "duration": 2},
+        {"action": "turn", "yaw_sign": 1, "duration": 3},
+    ),
+    plan_case(
+        "Veer left a little and continue down the trail.",
+        {"action": "turn", "yaw_sign": 1},
+        {"action": "follow", "target": "woodland"},
+    ),
+    plan_case(
+        "Visit the clearing, pause for two seconds, then come back home.",
+        {"action": "goto", "target": "clearing"},
+        {"action": "wait", "duration": 2},
+        {"action": "goto", "target": "home"},
+    ),
     case(
         "Walk forward and curve gently left for 3 seconds.",
         "walk",
@@ -124,13 +148,11 @@ CASES = [
             "Go there.",
             "Move faster.",
             "Do the same thing again.",
-            "Walk forward for two seconds then turn left for three seconds.",
+            "Walk forward for two seconds then fly into a tree.",
             "Walk forward for zero seconds.",
             "Walk forward for minus three seconds.",
             "Go to the moon.",
             "Follow me.",
-            "Walk exactly one meter.",
-            "Turn exactly 90 degrees left.",
         ]
     ],
     case(
@@ -176,6 +198,13 @@ CASES = [
 
 def mismatches(intent, expected):
     errors = []
+    if "steps" in expected:
+        steps = intent.get("steps", [])
+        if len(steps) != len(expected["steps"]):
+            return [f"Expected {len(expected['steps'])} steps, got {len(steps)}"]
+        for i, (step, want) in enumerate(zip(steps, expected["steps"], strict=True)):
+            errors.extend(f"Step {i + 1}: {error}" for error in mismatches(step, want))
+        return errors
     for key, value in expected.items():
         if key.endswith("_sign"):
             actual = intent.get(key[:-5], 0)
@@ -203,6 +232,7 @@ def save(path, report):
 async def language(args):
     interpreter = RaonInterpreter(ROOT)
     world = load_world()
+    navigation = Navigator(world).describe([0, 0], 0)
     cases = CASES + [
         case(f"Go to the {name}.", "goto", target=name, group="landmarks")
         for name in world["landmarks"]
@@ -230,7 +260,8 @@ async def language(args):
         row = dict(item)
         try:
             intent = await interpreter.interpret(
-                item["text"], {"landmarks": world["landmarks"], "vision": scene}
+                item["text"],
+                {"landmarks": world["landmarks"], "vision": scene, "navigation": navigation},
             )
             row["intent"] = intent.model_dump()
             row["errors"] = mismatches(row["intent"], item["expect"])
@@ -546,9 +577,9 @@ async def behavior(args):
                 )
 
             for text in (
-                "Walk exactly one meter.",
-                "Turn exactly 90 degrees left.",
-                "Walk forward for two seconds then turn left.",
+                "Walk forty meters in one step.",
+                "Turn 900 degrees left.",
+                "Walk forward for two seconds then jump.",
             ):
                 await reset()
                 response = await command(text)

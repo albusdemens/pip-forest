@@ -19,8 +19,10 @@ result. Neither the language model nor the camera model controls a motor.
 The Raon mode requests **`raon-1-mini`**. The released Mini is the default.
 You can set `RAON_MODEL` in the launching environment to request another
 model supported by your account. The program passes the model ID explicitly
-to Zoicode. It sends one command and a short description of fresh detections
-through standard input. The reply must contain one valid motion intent.
+to Zoicode. It sends the instruction, simulated pose, map summary and fresh
+camera observations through standard input. One reply can contain up to
+six actions. Python checks the whole plan and steers from live measurements.
+The game makes no language model calls while executing those steps.
 
 Use `zoicode --setup` separately in a terminal. The demo never asks you to
 paste a key. Stop words including “stop”, “halt” and “멈춰” bypass the model.

@@ -307,6 +307,7 @@ func _build_interface() -> void:
 	minimap.offset_bottom = 294
 	minimap.trees = world.get("trees", [])
 	minimap.landmarks = world.get("landmarks", {})
+	minimap.paths = world.get("paths", {})
 	root.add_child(minimap)
 
 	var bottom := PanelContainer.new()
@@ -334,7 +335,7 @@ func _build_interface() -> void:
 	input_field = LineEdit.new()
 	input_field.keep_editing_on_text_submit = true
 	input_field.max_length = 2000
-	input_field.placeholder_text = "Try “walk forward for five seconds”"
+	input_field.placeholder_text = "Describe where to go or how to move"
 	input_field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	input_field.add_theme_font_size_override("font_size", 17)
 	input_field.add_theme_color_override("font_color", CREAM)
@@ -454,7 +455,8 @@ func _submit_text(text_value: String) -> void:
 	input_field.clear()
 	_focus_command()
 	transcript_label.text = "You: “" + text_value + "”"
-	status_label.text = "Reading your command…"
+	status_label.add_theme_color_override("font_color", CREAM)
+	status_label.text = "Raon is planning…" if interpreter == "Raon" else "Reading your command…"
 	_request("/command", {"text": text_value})
 
 func _stop() -> void:
@@ -514,8 +516,8 @@ func _request(path: String, payload: Dictionary, completion: Callable = Callable
 			var message := "Service unavailable · run microduck serve"
 			if response is Dictionary:
 				message = str(response.get("detail", response.get("error", message)))
-			status_label.text = "Command could not run"
-			transcript_label.text = message
+			status_label.text = message
+			status_label.tooltip_text = message
 		elif response is Dictionary:
 			if response.has("transcript"):
 				transcript_label.text = "Heard: “" + str(response.transcript) + "”"
@@ -591,6 +593,38 @@ func _unhandled_input(event: InputEvent) -> void:
 				if not robot_camera_button.disabled:
 					robot_camera.toggle()
 
+func _show_command(state: Dictionary) -> void:
+	# Keep the explanation on the main line. The smaller line can still show
+	# exactly what was typed or transcribed, even if a plan was rejected.
+	var message := str(state.get("status", "Exploring the woodland"))
+	var problem := str(state.get("error", ""))
+	var intent = state.get("intent")
+	var step := int(state.get("plan_step", 0))
+	var count := int(state.get("plan_length", 0))
+	var warning: bool = not problem.is_empty() or (intent is Dictionary and intent.has("reason"))
+	if not problem.is_empty():
+		message = problem
+	elif step > 0 and intent is Dictionary:
+		if count > 1:
+			message = "Step %d/%d   ·   %s" % [step, count, message]
+		if intent.action in ["turn", "walk", "wait", "follow"] and not intent.has("angle_deg") and not intent.has("distance_m"):
+			message += "   ·   %d s" % ceili(float(state.get("command_remaining", 0)))
+		var next := str(state.get("next_action", ""))
+		if not next.is_empty():
+			message += "   →   " + next
+	status_label.text = message
+	status_label.tooltip_text = message
+	var tint := GOLD if warning else CREAM
+	if status_label.get_theme_color("font_color") != tint:
+		status_label.add_theme_color_override("font_color", tint)
+	var transcript := str(state.get("transcript", ""))
+	if not transcript.is_empty():
+		transcript_label.text = "Heard: “" + transcript + "”"
+	else:
+		transcript_label.text = "Type a command or hold the talk button to speak."
+	transcript_label.tooltip_text = transcript
+
+
 func _receive_state() -> void:
 	socket.poll()
 	if socket.get_ready_state() == WebSocketPeer.STATE_OPEN:
@@ -606,6 +640,7 @@ func _receive_state() -> void:
 			if next_interpreter != interpreter:
 				interpreter = next_interpreter
 				online_state = -1
+				input_field.placeholder_text = "Describe a move or a sequence of moves" if interpreter == "Raon" else "Try “walk forward for five seconds”"
 			robot_camera.receive_state(state)
 			pose_targets = state.get("bodies", {})
 			if state.has("position"):
@@ -619,22 +654,19 @@ func _receive_state() -> void:
 			var refresh := last_state_ms - last_map_update_ms >= 100
 			if refresh:
 				last_map_update_ms = last_state_ms
+				minimap.route = state.get("route", [])
 				minimap.queue_redraw()
 			if refresh and state.has("velocity"):
 				var velocity := _vector(state.velocity)
 				telemetry_label.text = "%.2f m/s  ·  %.1f, %.1f m  ·  %s" % [Vector2(velocity.x, velocity.y).length(), robot_position.x, -robot_position.z, "Upright" if state.get("upright", true) else "Recovering / reset available"]
-			if pending_requests == 0:
-				status_label.text = str(state.get("status", "Exploring the woodland"))
-			if not str(state.get("error", "")).is_empty():
-				transcript_label.text = str(state.error)
-			elif state.has("transcript") and not str(state.transcript).is_empty():
-				transcript_label.text = str(state.transcript)
+			if pending_requests == 0 and refresh:
+				_show_command(state)
 	var online := last_state_ms > 0 and Time.get_ticks_msec() - last_state_ms < 2000
 	if online_state != int(online):
 		online_state = int(online)
 		var mode := "Raon commands" if interpreter == "Raon" else "Local commands"
 		connection_label.text = "●  " + mode if online else "○  Offline preview"
-		connection_label.tooltip_text = "Command text and scene descriptions go to Raon through Zoicode." if online and interpreter == "Raon" else "Commands stay on this computer."
+		connection_label.tooltip_text = "Raon receives text, camera descriptions and a map summary through Zoicode." if online and interpreter == "Raon" else "Commands stay on this computer."
 		connection_label.add_theme_color_override("font_color", Color("9aebbd") if online else GOLD)
 	if not online and pending_requests == 0 and last_state_ms > 0:
 		status_label.text = "Connection lost · movement display paused"
